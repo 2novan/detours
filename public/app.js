@@ -117,6 +117,24 @@ async function selectCity(id) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// timeoutSignal(ms) : signal d'abandon pour fetch avec délai.
+// AbortController.timeout() est une API récente (Chrome 103+, Safari 16+,
+// Firefox 100+) : absente des navigateurs/WebViews plus anciens, elle levait
+// « AbortController.timeout is not a function ». On retombe alors sur un
+// AbortController classique + setTimeout(() => controller.abort(), ms) —
+// comme le fallback fetchWithTimeout de src/router.js. Si le fetch est déjà
+// terminé quand le timer se déclenche, abort() est un no-op, donc sûr.
+// ---------------------------------------------------------------------------
+function timeoutSignal(ms) {
+  if (typeof AbortController !== 'undefined' && typeof AbortController.timeout === 'function') {
+    return AbortController.timeout(ms);
+  }
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
+
 async function resolvePlace(input) {
   const raw = input.trim();
   // Entrée vide : on ne géocode pas, on rend null directement.
@@ -134,7 +152,7 @@ async function resolvePlace(input) {
   const query = state.city ? `${raw}, ${state.city.name}` : raw;
   const res = await fetch(
     `https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=fr&q=${encodeURIComponent(query)}`,
-    { signal: AbortController.timeout(8000) }
+    { signal: timeoutSignal(8000) }
   );
   if (!res.ok) throw new Error('Géocodage indisponible (Nominatim) — réessayez dans un instant.');
   const results = await res.json();
