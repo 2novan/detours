@@ -3,6 +3,9 @@
   "functions": {
     "api/cities.js": {
       "includeFiles": "data/cities/*.json"
+    },
+    "api/pois.js": {
+      "includeFiles": "src/*.js"
     }
   }
 }

@@ -3,6 +3,59 @@ import { networkInterfaces } from 'node:os';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { extname, join, resolve, relative, sep, isAbsolute } from 'node:path';
 
+import { creerFetcherMarches, filtresMarche, CATEGORIE_MARCHE, VILLE_MARCHES } from './src/marches.js';
+
+// ---------------------------------------------------------------------------
+// POI dynamiques « marchés découverts de Paris » : fetcher 1 appel API/jour
+// (cache mémoire + snapshot disque data/marches.json daté du jour Europe/Paris,
+// réutilisé au démarrage SANS nouvel appel ; pas d'historique des jours passés).
+// ---------------------------------------------------------------------------
+const fetcherMarches = creerFetcherMarches({
+  dossierData: new URL('./data/', import.meta.url).pathname,
+  logger: (niveau, message) => console[niveau === 'error' ? 'error' : 'log'](message),
+});
+
+// Au démarrage : charge le snapshot du jour s'il existe, sinon tente l'API.
+// Aucun await bloquant : le serveur répond immédiatement, les POI arrivent en fond.
+let pretMarches = fetcherMarches.rafraichir().catch((err) => {
+  console.error('[marches] rafraîchissement initial échoué :', err.message);
+  return { pois: [], source: 'vide', date: null };
+});
+
+/**
+ * Renvoie les POI marchés du jour courant.
+ * Si le cache est vide (premier démarrage lent), on attend le rafraîchissement
+ * initial ; ensuite on sert toujours le cache courant (mis à jour par le
+ * scheduler en cas de changement de jour).
+ */
+async function poisDuJour() {
+  const cache = fetcherMarches.obtenirCache();
+  if (cache.pois.length > 0 || cache.date !== null) return cache;
+  await pretMarches; // premier chargement : on bloque jusqu'au résultat initial
+  return fetcherMarches.obtenirCache();
+}
+
+// Scheduler interne : toutes les minutes, on détecte un changement de jour
+// (Europe/Paris) et on rafraîchit alors les marchés (1 appel API max/jour).
+setInterval(() => {
+  if (fetcherMarches.estPerime()) {
+    fetcherMarches.rafraichir().catch((err) => {
+      console.error('[marches] rafraîchissement planifié échoué :', err.message);
+    });
+  }
+}, 60_000);
+
+/** Applique les filtres déclarés du type « marche » à une liste de POI. */
+function appliquerFiltresMarches(pois, query) {
+  let resultat = pois;
+  for (const [nom, filtre] of Object.entries(filtresMarche)) {
+    if (query.get(nom) !== null) {
+      resultat = resultat.filter((p) => filtre(p, query.get(nom)));
+    }
+  }
+  return resultat;
+}
+
 const ROOT = new URL('./public/', import.meta.url).pathname;
 const DATA = new URL('./data/', import.meta.url).pathname;
 const SRC = new URL('./src/', import.meta.url).pathname;
@@ -108,6 +161,54 @@ const server = createServer(async (req, res) => {
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('cities error');
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // API des POI dynamiques (marchés découverts de Paris).
+  // Toujours servie depuis le cache du jour, avec Cache-Control: no-store.
+  //   GET /api/pois?city=paris&type=marche[&jour=2][&arrondissement=11][&produit=bio]
+  //   GET /api/pois/marche-16?type=marche
+  // -------------------------------------------------------------------------
+  const API_HEADERS = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  const query = new URL(req.url, 'http://localhost').searchParams;
+
+  if (pathname === '/api/pois') {
+    const type = query.get('type') ?? CATEGORIE_MARCHE;
+    const city = query.get('city') ?? VILLE_MARCHES;
+    if (type !== CATEGORIE_MARCHE) {
+      res.writeHead(404, API_HEADERS);
+      return res.end(JSON.stringify({ error: `Type de POI inconnu : "${type}".` }));
+    }
+    if (city !== VILLE_MARCHES) {
+      res.writeHead(200, API_HEADERS);
+      return res.end(JSON.stringify({ type, city, date: null, source: 'vide', total: 0, pois: [] }));
+    }
+    const { pois, source, date } = await poisDuJour();
+    const filtres = appliquerFiltresMarches(pois, query);
+    res.writeHead(200, API_HEADERS);
+    return res.end(JSON.stringify({ type, city, date, source, total: filtres.length, pois: filtres }));
+  }
+
+  const matchPoiId = pathname.match(/^\/api\/pois\/([^/]+)$/);
+  if (matchPoiId) {
+    const type = query.get('type') ?? CATEGORIE_MARCHE;
+    if (type !== CATEGORIE_MARCHE) {
+      res.writeHead(404, API_HEADERS);
+      return res.end(JSON.stringify({ error: `Type de POI inconnu : "${type}".` }));
+    }
+    const id = matchPoiId[1];
+    const { pois, source, date } = await poisDuJour();
+    const poi = pois.find((p) => p.id === id) ?? null;
+    if (!poi) {
+      res.writeHead(404, API_HEADERS);
+      return res.end(JSON.stringify({ error: `POI introuvable : "${id}".` }));
+    }
+    res.writeHead(200, API_HEADERS);
+    return res.end(JSON.stringify({ type, city: VILLE_MARCHES, date, source, poi }));
   }
 
   try {

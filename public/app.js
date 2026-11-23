@@ -15,7 +15,8 @@ const CATEGORY_LABELS = {
   architecture: 'Architecture',
   street_art: 'Street art',
   nature: 'Nature',
-  viewpoint: 'Point de vue'
+  viewpoint: 'Point de vue',
+  marche: 'Marché'
 };
 
 const map = new maplibregl.Map({
@@ -99,12 +100,37 @@ async function loadCities() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// POI dynamiques « marchés découverts de Paris » (catégorie "marche") :
+// servis par GET /api/pois?city=paris&type=marche (snapshot du jour, 1 appel
+// API/jour côté serveur). On les fusionne avec les POI statiques de la ville
+// pour qu'ils participent au routage comme les autres POI. Échec => on
+// continue sans les marchés (la ville reste utilisable).
+// ---------------------------------------------------------------------------
+async function chargerMarches(cityId) {
+  if (cityId !== 'paris') return [];
+  try {
+    const res = await fetch(`/api/pois?city=${encodeURIComponent(cityId)}&type=marche`, {
+      headers: { Accept: 'application/json' },
+      signal: timeoutSignal(10000)
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return Array.isArray(data.pois) ? data.pois : [];
+  } catch (err) {
+    console.warn('Marchés indisponibles pour cette ville :', err.message);
+    return [];
+  }
+}
+
 async function selectCity(id) {
   try {
     const res = await fetch(`/data/cities/${encodeURIComponent(id)}.json`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    state = { city: data, pois: data.pois };
+    // Fusion POI statiques + marchés dynamiques (catégorie "marche" cochable).
+    const marches = await chargerMarches(id);
+    state = { city: data, pois: [...(data.pois ?? []), ...marches] };
     map.flyTo({ center: [data.center.lon, data.center.lat], zoom: data.defaultZoom ?? 13, animate: !REDUCED });
     el('cityName').textContent = data.name;
     el('wanderCityName').textContent = data.name;
@@ -376,6 +402,30 @@ function buildPoiCard(p, i) {
   const desc = document.createElement('p');
   desc.textContent = p.description ?? '';
   li.append(h3, cat, desc);
+
+  // Champs extra des marchés (catégorie "marche") : jours, horaires, produit,
+  // linéaire, arrondissement — liste en textContent, jamais d'innerHTML.
+  if (p.category === 'marche') {
+    const extra = document.createElement('ul');
+    extra.className = 'poi-extra';
+    const lignes = [];
+    if (Array.isArray(p.jours) && p.jours.length) {
+      const noms = p.jours.map((j) => ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'][j] ?? String(j));
+      lignes.push(`Ouvert : ${noms.join(', ')}`);
+    }
+    if (Array.isArray(p.horaires) && p.horaires.length) {
+      lignes.push(`Horaires : ${p.horaires.map((h) => `${h.jours} ${h.debut}–${h.fin}`).join(' ; ')}`);
+    }
+    if (p.produit) lignes.push(`Produit : ${p.produit}`);
+    if (typeof p.lineaire === 'number' && Number.isFinite(p.lineaire)) lignes.push(`Linéaire : ${Math.round(p.lineaire)} m`);
+    if (p.arrondissement !== null && p.arrondissement !== undefined) lignes.push(`Arrondissement : ${p.arrondissement}e`);
+    for (const texte of lignes) {
+      const liExtra = document.createElement('li');
+      liExtra.textContent = texte;
+      extra.appendChild(liExtra);
+    }
+    if (extra.childNodes.length) li.appendChild(extra);
+  }
 
   const wikiUrl = safeUrl(p.wikipedia);
   if (wikiUrl) {

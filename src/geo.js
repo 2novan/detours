@@ -23,6 +23,119 @@ export function interpolate(a, b, t) {
   return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t };
 }
 
+// ---------------------------------------------------------------------------
+// Petites fonctions pures de géométrie GeoJSON (pour les POI dynamiques type
+// « marché » dont la source fournit un polygone). Conventions GeoJSON :
+// coordonnées en [longitude, latitude], WGS84. Aucun accès réseau/disque.
+// ---------------------------------------------------------------------------
+
+/**
+ * Extrait l'anneau extérieur le plus grand d'une géométrie GeoJSON
+ * (Polygon ou MultiPolygon, éventuellement enveloppé dans une Feature).
+ *
+ * @param {object|null|undefined} geoShape ex. record.geo_shape de l'API
+ * @returns {number[][]|null} anneau [[lon, lat], ...] ou null
+ */
+export function extrairePolygone(geoShape) {
+  const geom = geoShape?.type === 'Feature' ? geoShape.geometry : geoShape;
+  if (!geom || !geom.coordinates) return null;
+  if (geom.type === 'Polygon') {
+    return Array.isArray(geom.coordinates[0]) ? geom.coordinates[0] : null;
+  }
+  if (geom.type === 'MultiPolygon') {
+    let meilleur = null;
+    for (const poly of geom.coordinates) {
+      const anneau = Array.isArray(poly?.[0]) ? poly[0] : null;
+      if (anneau && (!meilleur || anneau.length > meilleur.length)) meilleur = anneau;
+    }
+    return meilleur;
+  }
+  return null;
+}
+
+/**
+ * Centroïde approximatif (moyenne des sommets) d'un anneau : suffisant pour
+ * positionner un marqueur. Les points dont les coordonnées ne sont pas finies
+ * sont ignorés (pas de NaN propagé) ; renvoie null si aucun point valide.
+ *
+ * @param {number[][]} anneau
+ * @returns {[number, number]|null} [lon, lat]
+ */
+export function centroideAnneau(anneau) {
+  if (!Array.isArray(anneau) || anneau.length === 0) return null;
+  let sommeLon = 0;
+  let sommeLat = 0;
+  let n = 0;
+  for (const point of anneau) {
+    if (!Array.isArray(point) || point.length < 2) continue;
+    const lon = Number(point[0]);
+    const lat = Number(point[1]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    sommeLon += lon;
+    sommeLat += lat;
+    n += 1;
+  }
+  if (n === 0) return null;
+  return [sommeLon / n, sommeLat / n];
+}
+
+/**
+ * Boîte englobante d'un anneau : [minLon, minLat, maxLon, maxLat].
+ * Coordonnées non numériques ignorées ; null si aucun point valide.
+ *
+ * @param {number[][]} anneau
+ * @returns {number[]|null}
+ */
+export function bboxAnneau(anneau) {
+  if (!Array.isArray(anneau) || anneau.length === 0) return null;
+  let minLon = Infinity;
+  let minLat = Infinity;
+  let maxLon = -Infinity;
+  let maxLat = -Infinity;
+  for (const point of anneau) {
+    if (!Array.isArray(point) || point.length < 2) continue;
+    const lon = Number(point[0]);
+    const lat = Number(point[1]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    if (lon < minLon) minLon = lon;
+    if (lat < minLat) minLat = lat;
+    if (lon > maxLon) maxLon = lon;
+    if (lat > maxLat) maxLat = lat;
+  }
+  if (minLon === Infinity) return null;
+  return [minLon, minLat, maxLon, maxLat];
+}
+
+/**
+ * Simplifie un anneau par décimation régulière (1 point sur N).
+ * L'anneau de sortie RESTE fermé (premier point === dernier point), conforme
+ * à GeoJSON, que l'anneau d'entrée soit fermé ou non.
+ *
+ * @param {number[][]} anneau
+ * @param {number} [maxPoints=48] nombre maximum de points conservés
+ * @returns {number[][]}
+ */
+export function simplifierAnneau(anneau, maxPoints = 48) {
+  if (!Array.isArray(anneau) || anneau.length === 0) return [];
+  if (anneau.length <= maxPoints + 1) return anneau.map((p) => [...p]);
+  const pas = Math.ceil((anneau.length - 1) / (maxPoints - 1));
+  const resultat = [];
+  for (let i = 0; i < anneau.length; i += pas) resultat.push([...anneau[i]]);
+  // La décimation peut « rater » le dernier point de l'anneau : on le remet.
+  const dernier = anneau[anneau.length - 1];
+  const avantDernier = resultat[resultat.length - 1];
+  if (avantDernier[0] !== dernier[0] || avantDernier[1] !== dernier[1]) {
+    resultat.push([...dernier]);
+  }
+  // Referme toujours l'anneau de sortie (premier === dernier, GeoJSON).
+  const premier = resultat[0];
+  const fin = resultat[resultat.length - 1];
+  if (premier[0] !== fin[0] || premier[1] !== fin[1]) {
+    resultat.push([...premier]);
+  }
+  return resultat;
+}
+
 // Formate une distance en mètres pour l'affichage, en format français :
 // - meters < 1000 : mètres arrondis à l'entier le plus proche, ex. 950 -> '950 m', 950.4 -> '950 m'
 // - meters >= 1000 : kilomètres avec au plus 1 chiffre après la virgule et sans zéro inutile,
