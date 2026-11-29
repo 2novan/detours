@@ -3,7 +3,9 @@ import { haversine, totalDistance } from './geo.js';
 const MIN_PIVOTS = 2;
 const MAX_PIVOTS = 6;
 
-export const CATEGORIES = ['monument', 'architecture', 'street_art', 'nature', 'viewpoint'];
+// 'marche' = marchés découverts de Paris (POI dynamiques, voir src/marches.js) :
+// ils sont servis par /api/pois et fusionnés côté client avec les POI statiques.
+export const CATEGORIES = ['monument', 'architecture', 'street_art', 'nature', 'viewpoint', 'marche'];
 
 export function filterPois(pois, categories, city) {
   // Le filtre de catégories s'applique TOUJOURS ; le filtre de ville seulement

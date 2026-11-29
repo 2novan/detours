@@ -84,7 +84,31 @@ Créer `data/cities/<id>.json` :
 }
 ```
 
-Catégories supportées : `monument`, `architecture`, `street_art`, `nature`, `viewpoint`.
+Catégories supportées : `monument`, `architecture`, `street_art`, `nature`, `viewpoint`, et `marche` (marchés découverts, POI dynamiques — voir ci-dessous).
+
+## Marchés découverts de Paris (POI dynamiques)
+
+Premier type de **POI dynamique** (données vivantes, par opposition aux POI statiques de `data/cities/*.json`), intégré au moteur comme catégorie `marche`.
+
+- **Source** : API Opendata Paris, dataset `marches-decouverts` (`https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/marches-decouverts/records?limit=100&offset=0`), **paginée** jusqu'à `total_count`.
+- **Fréquence** : **1 appel API maximum par jour** (fuseau Europe/Paris). Cache mémoire + snapshot disque `data/marches.json` daté du jour ; au démarrage, un snapshot du **jour courant** est réutilisé **sans appeler l'API**.
+- **Pas d'historique** : le snapshot est remplacé chaque jour (écriture atomique tmp + rename) ; un snapshot d'un jour précédent est ignoré et **jamais** restauré/archivé. `data/marches.json` est dans `.gitignore` (jamais versionné).
+- **Échec réseau** : snapshot du jour servi s'il existe, sinon liste vide + log.
+- **Mapping** (`src/marches.js`, fonctions pures) : `id` = `marche-<id_marche>`, `category` = `marche`, `lat`/`lon` = `geo_point_2d` ou centroïde du polygone `geo_shape`, `interest` = heuristique (0.6 + bonus bio/linéaire), `detourPenalty` = 0.01, `description` = jours + horaires + produit + gestionnaire + lieu ; champs extra (`jours`, `horaires`, `produit`, `arrondissement`, `lineaire`…) conservés pour la fiche UI.
+- **Endpoints** (servis depuis le cache du jour, `Cache-Control: no-store`) :
+  - `GET /api/pois?city=paris&type=marche[&jour=2][&arrondissement=11][&produit=bio]` (convention jour : `0`=lundi…`6`=dimanche, ou nom FR)
+  - `GET /api/pois/marche-16?type=marche`
+  - Local : routes ajoutées dans `server.mjs` ; Vercel : fonction serverless `api/pois.js` (déclarée dans `vercel.json`).
+- **Scheduler** : `setInterval` ~1 min dans `server.mjs` détecte le changement de jour (Europe/Paris) et rafraîchit.
+- **UI** : catégorie « Marchés » ajoutée aux filtres (flânerie + itinéraire), marchés fusionnés aux POI de la ville côté client (`public/app.js` charge `/api/pois?city=paris&type=marche`), fiches avec jours/horaires/produit/linéaire/arrondissement.
+
+### Ajouter un autre type de POI dynamique
+
+1. Créer `src/<monType>.js` sur le modèle de `src/marches.js` : `mapper` **pur** (record API → POI moteur), `filtres` (query params), `creerFetcher<MonType>(options)` avec `fetchImpl`/`maintenant`/`dossierData` **injectables** (contrat 1×/jour + snapshot du jour, pas d'historique).
+2. L'instancier dans `server.mjs` (rafraîchissement au démarrage + scheduler) et exposer ses routes `/api/pois?type=…`.
+3. Côté Vercel, ajouter `api/<monType>.js` + `includeFiles` dans `vercel.json`.
+4. Ajouter la catégorie à `CATEGORIES` (`src/engine.js`), au libellé `CATEGORY_LABELS` et aux cases à cocher de `public/index.html`.
+5. Tester dans `test/<monType>.test.js` (mapping pur + fetcher avec fetch/horloge simulés).
 
 ## Licences
 

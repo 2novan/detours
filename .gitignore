@@ -3,3 +3,6 @@ agents/__pycache__/
 agents/.venv/
 my_agent/
 *.log
+# Snapshot quotidien des marchés (régénéré 1×/jour, JAMAIS versionné)
+data/marches.json
+data/marches.json.tmp
