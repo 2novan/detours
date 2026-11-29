@@ -1,7 +1,11 @@
-import { CATEGORIES } from '../src/engine.js';
-import { planRoute } from '../src/router.js';
-import { planWanderVariants } from '../src/wander.js';
-import { buildGpx, exportTargets } from '../src/export.js';
+// Moteur du routage, servi avec l'app : public/src/* est la copie de src/
+// produite par `npm run build` (scripts/sync-public.mjs). Chemin relatif à la
+// racine du site, donc identique en local (server.mjs sert public/) et sur
+// Vercel (public/ déployé à la racine) — ../src/ renvoyait 404 en prod.
+import { CATEGORIES } from './src/engine.js';
+import { planRoute } from './src/router.js';
+import { planWanderVariants } from './src/wander.js';
+import { buildGpx, exportTargets } from './src/export.js';
 
 // ---------------------------------------------------------------------------
 // Accessibilité : on respecte prefers-reduced-motion pour toutes les animations

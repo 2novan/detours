@@ -5,6 +5,8 @@
   "type": "module",
   "main": "src/engine.js",
   "scripts": {
+    "build": "node scripts/sync-public.mjs",
+    "pretest": "node scripts/sync-public.mjs",
     "test": "node --test"
   },
   "license": "MIT"
